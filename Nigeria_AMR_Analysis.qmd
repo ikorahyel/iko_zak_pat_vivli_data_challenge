@@ -1,0 +1,887 @@
+---
+title: "Antimicrobial Resistance in Nigeria: A Longitudinal Analysis of Resistance Trends, Multi-Drug Resistance Emergence, and Implications for Nigeria's National Action Plan on Antimicrobial Resistance"
+author:
+  - name: Iko Musa
+    affiliations:
+      - ref: dept-comm-med-jos
+  - name: Zakka Musa
+    affiliations:
+      - ref: dept-comm-med-azare
+  - name: Patience Ungut Kanhu
+    affiliations:
+      - ref: dept-paed-juth
+affiliations:
+  - id: dept-comm-med-jos
+    name: "Department of Community Medicine, University of Jos, Plateau State, Nigeria"
+  - id: dept-comm-med-azare
+    name: "Department of Community Medicine, Federal University of Health Sciences Azare, Bauchi State, Nigeria"
+  - id: dept-paed-juth
+    name: "Department of Paediatrics, Jos University Teaching Hospital, Jos, Plateau State, Nigeria"
+date: "2026-06-19"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-location: left
+    theme: cosmo
+    code-fold: true
+    code-tools: true
+    fig-width: 9
+    fig-height: 7
+execute:
+  warning: false
+  message: false
+---
+
+## Lead Researcher
+Name: Iko Musa
+Email: 2021pgcs0002@unijos.edu.ng
+Affiliation: University of Jos
+ORCID iD: 0000-0002-0476-7458
+Location: Nigeria
+
+
+------------------------------------------------------------------------
+
+## Research Question
+
+This study sought to address the following research questions:
+
+1.  What is the prevalence and temporal trajectory of MDR, XDR, and PDR phenotypes among four priority pathogens in Nigerian clinical isolates between 2013 and 2024, and which antimicrobial categories are most consistently implicated in complex resistance emergence?
+2.  At what time points did statistically significant shifts occur in resistance growth rate dynamics among the four priority pathogens between 2013 and 2024, and were these shifts directional reversals, accelerations, or decelerations, as detected through the first and second derivatives of generalised additive models (GAMs)?
+3.  Is the implementation of Nigeria's National Action Plan on Antimicrobial Resistance (NAP-AMR 1.0, 2017–2022) associated with a measurable change in the slope of resistance prevalence trajectories among the four primary pathogens, as assessed by interrupted time series (ITS) analysis?
+
+## General and Specific Objectives
+
+**General Objective:** The aim of this study was to characterise longitudinal antimicrobial resistance (AMR) trends and multi-drug resistance emergence among priority pathogens in Nigerian clinical isolates between 2013 and 2024, and to assess the extent to which the implementation of Nigeria's National Action Plan on Antimicrobial Resistance is associated with measurable shifts in resistance trajectories.
+
+**Specific Objectives:**
+
+1.  To determine the prevalence and temporal trajectory of multi-drug resistance (MDR), extensive drug resistance (XDR), and pan-drug resistance (PDR) phenotypes among *Escherichia coli*, *Klebsiella pneumoniae*, *Pseudomonas aeruginosa*, and *Staphylococcus aureus* in Nigeria.
+2.  To apply generalised additive models (GAMs) to detect critical change-points in resistance growth rate dynamics among the four primary pathogens.
+3.  To evaluate the impact of Nigeria's National Action Plan on Antimicrobial Resistance on resistance trajectories among the four primary pathogens using interrupted time series (ITS) analysis.
+
+## Analytic Approach
+
+The following approaches were used in analysing the data:
+
+1.  **Descriptive baseline profiling**: frequencies and proportions by sex, age group, and pathogen, reported in accordance with the STROBE guidelines for observational research.
+2.  **MDR/XDR/PDR classification and temporal trend analysis**: isolates were classified using the internationally standardised Magiorakos et al. (2012) ECDC/CDC criteria, and logistic regression was applied to assess the temporal trajectory of combined MDR/XDR/PDR (MDR+) prevalence.
+3.  **GAM-based change-point detection**: temporal generalised additive models were fitted to annual resistance prevalence data, following the analytical framework of Allel et al. (2026), with first and second derivatives computed from Metropolis-Hastings posterior draws to identify statistically significant directional shifts, accelerations, or decelerations.
+4.  **Interrupted time series (ITS) analysis**: a phase-out gap ITS design was applied, following the framework of Bernal et al. (2017), to evaluate the impact of NAP-AMR 1.0 on resistance trajectories.
+
+For each objective, a single Pfizer ATLAS Antibiotics dataset (accessed through the Vivli AMR Register) was used, filtered to the Nigerian subset and the four priority pathogens. Statistical analyses were conducted alongside visualisation techniques to effectively communicate findings.
+
+------------------------------------------------------------------------
+
+## Data Analysis
+
+### Loading and preparing the dataset
+
+The granted dataset (`atlas_vivli_2004_2024`) is global in scope; it is filtered here to the Nigerian subset before any further processing. Susceptibility interpretation columns are recoded as binary variables (Resistant/Intermediate = 1, Susceptible = 0), and the analytical sample is restricted to the four priority pathogens.
+
+```{r}
+#| label: packages-and-data
+
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+pacman::p_load(tidyverse, rio, scales, patchwork, ggtext,
+               mgcv, lmtest, broom, gtsummary, flextable)
+
+dir.create("outputs", showWarnings = FALSE, recursive = TRUE)
+dir.create("data",    showWarnings = FALSE, recursive = TRUE)
+
+# Granted dataset: ATLAS_Antibiotics, global, 2004-2024 (DOI: 10.25934/PR00007930)
+atlas_vivli_2004_2024 <- import("atlas_vivli_2004_2024.csv")
+
+# Filter to Nigeria-only subset for this analysis
+ng_atlas <- atlas_vivli_2004_2024 |> filter(Country == "Nigeria")
+```
+
+```{r}
+#| label: data-preparation
+
+i_cols <- names(ng_atlas)[grep("_I$", names(ng_atlas))]
+
+# Recode susceptibility columns: Resistant/Intermediate = 1, Susceptible = 0
+nigeria_clean <- ng_atlas |>
+  mutate(across(all_of(i_cols), as.character),
+         across(all_of(i_cols),
+                ~ case_when(. == "Resistant"    ~ 1L,
+                            . == "Intermediate" ~ 1L,
+                            . == "Susceptible"  ~ 0L,
+                            TRUE               ~ NA_integer_))) |>
+  rename_with(~ paste0("res_", tolower(gsub(" ", "_", gsub("_I$", "_i", .)))),
+              .cols = all_of(i_cols)) |>
+  rename_with(tolower) |>
+  rename(age_group = `age group`) |>
+  mutate(
+    gender    = factor(gender,    levels = c("Male", "Female", "Unknown")),
+    age_group = factor(age_group, levels = c("0 - 17", "18 - 30",
+                                              "31 - 60", "61+", "Unknown"))
+  )
+
+four_pathogens <- c("Escherichia coli", "Klebsiella pneumoniae",
+                    "Pseudomonas aeruginosa", "Staphylococcus aureus")
+
+pathogen_labels <- c(
+  "Escherichia coli"       = "E. coli",
+  "Klebsiella pneumoniae"  = "K. pneumoniae",
+  "Pseudomonas aeruginosa" = "P. aeruginosa",
+  "Staphylococcus aureus"  = "S. aureus"
+)
+
+nigeria <- nigeria_clean |>
+  filter(species %in% four_pathogens) |>
+  mutate(species = factor(species, levels = four_pathogens))
+
+rio::export(nigeria_clean, "data/nigeria_clean.rds")
+rio::export(nigeria,       "data/nigeria_4pathogens.rds")
+```
+
+### Descriptive baseline profiling
+
+The distribution of isolates by sex, age group, and primary-agent resistance is summarised in Table 1, reported in accordance with STROBE Items 14 and 15.
+
+```{r}
+#| label: table1-baseline
+
+# Table 1: baseline characteristics, built with gtsummary (sex, age, by species)
+nigeria_t1 <- nigeria |>
+  mutate(
+    primary_resistant = case_when(
+      species == "Escherichia coli"       ~ res_meropenem_i,
+      species == "Klebsiella pneumoniae"  ~ res_meropenem_i,
+      species == "Pseudomonas aeruginosa" ~ res_meropenem_i,
+      species == "Staphylococcus aureus"  ~ res_oxacillin_i
+    ),
+    primary_resistant = factor(primary_resistant, levels = c(0, 1),
+                               labels = c("Susceptible", "Resistant"))
+  )
+
+table1 <- nigeria_t1 |>
+  select(species, gender, age_group, primary_resistant) |>
+  tbl_summary(
+    by = species,
+    label = list(gender ~ "Biological sex", age_group ~ "Age group",
+                 primary_resistant ~ "Primary-agent resistance"),
+    statistic = list(all_categorical() ~ "{n} ({p}%)"),
+    missing_text = "Unknown"
+  ) |>
+  add_overall(last = TRUE, col_label = "**Total (4 pathogens)**") |>
+  modify_header(label ~ "**Variable**") |>
+  bold_labels()
+
+table1
+```
+
+Table 1 shows that the 31-60 year age group accounted for the largest proportion of isolates across all four pathogens (39.8% overall), and that primary-agent resistance prevalence at baseline varied markedly across pathogens, ranging from 2.6% (*E. coli*, meropenem) to 43.0% (*S. aureus*, oxacillin).
+
+```{r}
+#| label: table2-annual
+
+# Table 2: annual resistance prevalence by pathogen and antibiotic class
+key_abx <- list(
+  "Escherichia coli" = c(
+    "res_meropenem_i"     = "Carbapenem (Meropenem)",
+    "res_ceftriaxone_i"   = "3GC (Ceftriaxone)",
+    "res_ciprofloxacin_i" = "Fluoroquinolone (Ciprofloxacin)"),
+  "Klebsiella pneumoniae" = c(
+    "res_meropenem_i"     = "Carbapenem (Meropenem)",
+    "res_ceftriaxone_i"   = "3GC (Ceftriaxone)",
+    "res_ciprofloxacin_i" = "Fluoroquinolone (Ciprofloxacin)"),
+  "Pseudomonas aeruginosa" = c(
+    "res_meropenem_i"     = "Carbapenem (Meropenem)",
+    "res_ceftazidime_i"   = "3GC (Ceftazidime)",
+    "res_ciprofloxacin_i" = "Fluoroquinolone (Ciprofloxacin)"),
+  "Staphylococcus aureus" = c(
+    "res_oxacillin_i"     = "Oxacillin (MRSA proxy)",
+    "res_ciprofloxacin_i" = "Fluoroquinolone (Ciprofloxacin)",
+    "res_vancomycin_i"    = "Glycopeptide (Vancomycin)")
+)
+
+all_years <- sort(unique(nigeria$year))
+
+table2_long <- map_dfr(four_pathogens, function(sp) {
+  map_dfr(names(key_abx[[sp]]), function(col) {
+    if (!col %in% names(nigeria)) return(NULL)
+    nigeria |>
+      filter(species == sp, !is.na(.data[[col]])) |>
+      group_by(Year = year) |>
+      summarise(n_tested = n(), n_resist = sum(.data[[col]] == 1, na.rm = TRUE),
+                .groups = "drop") |>
+      filter(n_tested >= 3) |>
+      mutate(Pathogen = pathogen_labels[sp], Antibiotic = key_abx[[sp]][col],
+             Cell = paste0(round(n_resist / n_tested * 100, 1), "% (", n_tested, ")"))
+  })
+})
+
+table2 <- table2_long |>
+  select(Pathogen, Antibiotic, Year, Cell) |>
+  pivot_wider(names_from = Year, values_from = Cell, values_fill = "-") |>
+  arrange(Pathogen)
+
+table2 |> as.data.frame()
+```
+
+```{r}
+#| label: save-tables1-2
+
+# Save Table 1 and Table 2 to a single Word document
+table1_ft <- table1 |> as_flex_table()
+table2_ft <- table2 |> flextable() |> autofit()
+
+save_as_docx(
+  "Table 1. Baseline characteristics" = table1_ft,
+  "Table 2. Annual resistance prevalence" = table2_ft,
+  path = "outputs/Descriptive_Tables1_2.docx"
+)
+```
+
+Annual resistance trends for all key antibiotic–pathogen combinations are presented in Figure 1 below.
+
+```{r}
+#| label: fig-1
+#| fig-cap: "Annual AMR Prevalence — Four Priority Pathogens, Nigeria 2013-2024"
+
+# Figure 1: annual resistance trend lines
+fig1 <- ggplot(table2_long, aes(x = Year, y = n_resist / n_tested * 100,
+                                colour = Antibiotic)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(aes(size = n_tested), alpha = 0.8) +
+  facet_wrap(~ Pathogen, ncol = 2, scales = "free_y") +
+  scale_x_continuous(breaks = seq(2013, 2024, 2)) +
+  scale_y_continuous(labels = \(x) paste0(x, "%"), limits = c(0, NA),
+                     expand = expansion(mult = c(0, 0.08))) +
+  scale_size_continuous(range = c(1, 4), guide = "none") +
+  labs(x = "Year", y = "Resistance prevalence (%)",
+       title = "Annual AMR Prevalence \u2014 Four Priority Pathogens, Nigeria 2013\u20132024",
+       caption = "No data for 2015\u20132017 (surveillance gap).") +
+  theme_bw(base_size = 11) +
+  theme(strip.text = element_text(face = "bold.italic"),
+        legend.position = "bottom", panel.grid.minor = element_blank(),
+        axis.text.x = element_text(angle = 45, hjust = 1))
+
+fig1
+ggsave("outputs/Fig1_Annual_Resistance_Trends.tiff", fig1,
+       device = "tiff", width = 12, height = 10, dpi = 300)
+```
+
+------------------------------------------------------------------------
+
+### Objective 1: Prevalence and Temporal Trajectory of MDR, XDR, and PDR Phenotypes
+
+Isolates are classified as Non-MDR, MDR, XDR, or PDR using the internationally standardised Magiorakos et al. (2012) ECDC/CDC criteria. Antimicrobial categories to which a species exhibits naturally occurring (intrinsic) resistance are excluded from that species' classification; for *Pseudomonas aeruginosa*, ampicillin, amoxicillin-clavulanate, cefazolin, ertapenem, and trimethoprim-sulfamethoxazole are excluded.
+
+```{r}
+#| label: mdr-classification
+
+mdr_categories <- list(
+  "Escherichia coli" = list(
+    aminoglycosides     = c("res_amikacin_i", "res_gentamicin_i"),
+    antipseudomonal_pcn = c("res_piperacillin_tazobactam_i"),
+    carbapenems         = c("res_imipenem_i", "res_meropenem_i",
+                            "res_ertapenem_i", "res_doripenem_i"),
+    cephalosporins_3_4  = c("res_ceftriaxone_i", "res_ceftazidime_i", "res_cefepime_i"),
+    fluoroquinolones    = c("res_ciprofloxacin_i", "res_levofloxacin_i"),
+    folate_inhib        = c("res_trimethoprim_sulfa_i"),
+    monobactams         = c("res_aztreonam_i"),
+    penicillins         = c("res_ampicillin_i", "res_amoxycillin_clavulanate_i"),
+    tetracyclines       = c("res_tetracycline_i", "res_tigecycline_i")
+  ),
+  "Klebsiella pneumoniae" = list(
+    aminoglycosides     = c("res_amikacin_i", "res_gentamicin_i"),
+    antipseudomonal_pcn = c("res_piperacillin_tazobactam_i"),
+    carbapenems         = c("res_imipenem_i", "res_meropenem_i",
+                            "res_ertapenem_i", "res_doripenem_i"),
+    cephalosporins_3_4  = c("res_ceftriaxone_i", "res_ceftazidime_i", "res_cefepime_i"),
+    fluoroquinolones    = c("res_ciprofloxacin_i", "res_levofloxacin_i"),
+    folate_inhib        = c("res_trimethoprim_sulfa_i"),
+    monobactams         = c("res_aztreonam_i"),
+    penicillins         = c("res_ampicillin_i", "res_amoxycillin_clavulanate_i"),
+    tetracyclines       = c("res_tetracycline_i", "res_tigecycline_i")
+  ),
+  # Ertapenem, ampicillin, amox-clav, cefazolin, TMP-SMX excluded (intrinsic)
+  "Pseudomonas aeruginosa" = list(
+    aminoglycosides     = c("res_amikacin_i", "res_gentamicin_i"),
+    antipseudomonal_pcn = c("res_piperacillin_tazobactam_i"),
+    carbapenems         = c("res_imipenem_i", "res_meropenem_i", "res_doripenem_i"),
+    cephalosporins_3_4  = c("res_ceftazidime_i", "res_cefepime_i"),
+    fluoroquinolones    = c("res_ciprofloxacin_i", "res_levofloxacin_i"),
+    monobactams         = c("res_aztreonam_i"),
+    polymyxins          = c("res_colistin_i")
+  ),
+  "Staphylococcus aureus" = list(
+    aminoglycosides        = c("res_gentamicin_i"),
+    antistaphylococcal_pcn = c("res_oxacillin_i"),
+    fluoroquinolones       = c("res_ciprofloxacin_i", "res_levofloxacin_i",
+                               "res_moxifloxacin_i"),
+    folate_inhib           = c("res_trimethoprim_sulfa_i"),
+    glycopeptides          = c("res_vancomycin_i", "res_teicoplanin_i"),
+    lincosamides           = c("res_clindamycin_i"),
+    lipopeptides           = c("res_daptomycin_i"),
+    macrolides             = c("res_erythromycin_i"),
+    oxazolidinones         = c("res_linezolid_i"),
+    tetracyclines          = c("res_tetracycline_i", "res_tigecycline_i"),
+    streptogramins         = c("res_quinupristin_dalfopristin_i")
+  )
+)
+
+classify_mdr <- function(isolate_row, categories) {
+  cat_results <- map_lgl(categories, function(agents) {
+    present <- agents[agents %in% names(isolate_row)]
+    if (length(present) == 0) return(NA)
+    vals <- unlist(isolate_row[present]); vals <- vals[!is.na(vals)]
+    if (length(vals) == 0) return(NA)
+    any(vals == 1)
+  })
+  tested <- cat_results[!is.na(cat_results)]
+  n_r <- sum(tested); n_s <- length(tested) - n_r
+  if (length(tested) == 0) return(NA_character_)
+  if (n_s == 0) return("PDR")
+  if (n_s <= 2) return("XDR")
+  if (n_r >= 3) return("MDR")
+  "Non-MDR"
+}
+
+nigeria_mdr <- map_dfr(four_pathogens, function(sp) {
+  d <- filter(nigeria, species == sp)
+  phenotype <- map_chr(seq_len(nrow(d)),
+                       \(i) classify_mdr(d[i, ], mdr_categories[[sp]]))
+  d |> mutate(mdr_phenotype = factor(phenotype,
+                                     levels = c("Non-MDR", "MDR", "XDR", "PDR")))
+})
+```
+
+```{r}
+#| label: table3-mdr-prevalence
+
+# Table 3: overall MDR/XDR/PDR prevalence, built with gtsummary
+table3 <- nigeria_mdr |>
+  filter(!is.na(mdr_phenotype)) |>
+  select(species, mdr_phenotype) |>
+  tbl_summary(
+    by = species,
+    label = list(mdr_phenotype ~ "Phenotype"),
+    statistic = list(all_categorical() ~ "{n} ({p}%)")
+  ) |>
+  modify_header(label ~ "**Phenotype**") |>
+  bold_labels()
+
+table3
+```
+
+Table 3 shows that *K. pneumoniae* recorded the highest combined MDR/XDR prevalence of any pathogen, including four pan-drug resistant (PDR) isolates - the only PDR isolates detected for this species. *P. aeruginosa* exhibited the most pronounced XDR and PDR burden, with more than one in three isolates classified as either XDR or PDR.
+
+```{r}
+#| label: table4-logistic-regression
+
+# Table 4: logistic regression — OR for MDR+ per additional year (ref: 2013)
+table4 <- map_dfr(four_pathogens, function(sp) {
+  d <- nigeria_mdr |>
+    filter(species == sp, !is.na(mdr_phenotype)) |>
+    mutate(mdr_plus = as.integer(mdr_phenotype %in% c("MDR", "XDR", "PDR")),
+           year_c   = year - 2013)
+  m <- tryCatch(glm(mdr_plus ~ year_c, data = d,
+                    family = binomial(link = "logit")), error = \(e) NULL)
+  if (is.null(m)) return(NULL)
+  tidy(m, conf.int = TRUE, exponentiate = TRUE) |>
+    filter(term == "year_c") |>
+    transmute(Pathogen = sp, OR = round(estimate, 3),
+              CI_lo = round(conf.low, 3), CI_hi = round(conf.high, 3),
+              p_value = round(p.value, 4))
+})
+table4 |> as.data.frame()
+```
+
+A statistically significant increase in the annual odds of MDR+ was identified for three of the four primary pathogens (*S. aureus*, *K. pneumoniae*, *E. coli*); no statistically significant temporal trend was identified for *P. aeruginosa*.
+
+```{r}
+#| label: save-tables3-4
+
+# Save Table 3 and Table 4 to a single Word document
+table3_ft <- table3 |> as_flex_table()
+table4_ft <- table4 |> flextable() |> autofit()
+
+save_as_docx(
+  "Table 3. MDR/XDR/PDR prevalence by pathogen" = table3_ft,
+  "Table 4. Logistic regression: odds of MDR+ per additional year" = table4_ft,
+  path = "outputs/SO1_Tables3_4.docx"
+)
+
+rio::export(nigeria_mdr, "data/nigeria_mdr_classified.rds")
+```
+
+```{r}
+#| label: table-s2-category-contributions
+
+# Table S2 (supplementary): antimicrobial category contributions to MDR+
+category_contribution <- function(d_mdr_plus, categories) {
+  map_dfr(names(categories), function(cat_name) {
+    agents <- categories[[cat_name]]
+    agents <- agents[agents %in% names(d_mdr_plus)]
+    if (length(agents) == 0) return(NULL)
+    cat_resistant <- d_mdr_plus |>
+      rowwise() |>
+      mutate(
+        tested    = any(!is.na(c_across(all_of(agents)))),
+        resistant = if (tested) any(c_across(all_of(agents)) == 1, na.rm = TRUE) else NA
+      ) |>
+      ungroup() |>
+      filter(tested)
+    tibble(Category    = cat_name,
+           n_tested    = nrow(cat_resistant),
+           n_resistant = sum(cat_resistant$resistant, na.rm = TRUE),
+           pct         = round(100 * sum(cat_resistant$resistant, na.rm = TRUE) /
+                                 nrow(cat_resistant), 1))
+  })
+}
+
+table_s2 <- map_dfr(four_pathogens, function(sp) {
+  d_mdr_plus <- nigeria_mdr |>
+    filter(species == sp, mdr_phenotype %in% c("MDR", "XDR", "PDR"))
+  if (nrow(d_mdr_plus) == 0) return(NULL)
+  category_contribution(d_mdr_plus, mdr_categories[[sp]]) |>
+    mutate(Pathogen = pathogen_labels[sp], .before = 1)
+}) |>
+  arrange(Pathogen, desc(pct))
+
+table_s2 |> as.data.frame()
+
+table_s2_ft <- table_s2 |> flextable() |> autofit()
+save_as_docx(
+  "Table S2. Antimicrobial category contributions to MDR+ isolates, by pathogen" = table_s2_ft,
+  path = "outputs/SupplementaryTableS2.docx"
+)
+```
+
+------------------------------------------------------------------------
+
+### Objective 2: GAM-Based Change-Point Detection in Resistance Growth Rate Dynamics
+
+Temporal generalised additive models (GAMs) are fitted to annual resistance prevalence data for each pathogen (binomial family, logit link, basis dimension k = 3, REML), following the analytical framework of Allel et al. (2026). First and second derivatives are computed from 2,000 Metropolis-Hastings posterior draws to identify statistically significant directional shifts, accelerations, or decelerations in resistance growth.
+
+```{r}
+#| label: gam-setup-functions
+
+k_val <- 3
+
+primary_abx <- c(
+  "Escherichia coli"       = "res_meropenem_i",
+  "Klebsiella pneumoniae"  = "res_meropenem_i",
+  "Pseudomonas aeruginosa" = "res_meropenem_i",
+  "Staphylococcus aureus"  = "res_oxacillin_i"
+)
+
+build_annual <- function(data, sp, col) {
+  if (!col %in% names(data)) return(NULL)
+  data |>
+    filter(species == sp, !is.na(.data[[col]])) |>
+    group_by(Year = year) |>
+    summarise(AMR_Positive   = sum(.data[[col]], na.rm = TRUE),
+              Total_Isolates = n(),
+              Resistance     = AMR_Positive / Total_Isolates,
+              .groups        = "drop") |>
+    filter(Total_Isolates >= 3) |>
+    arrange(Year)
+}
+
+gam_predictions <- function(mod, newdata) {
+  p <- predict(mod, newdata = newdata, type = "response", se = TRUE)
+  cbind(newdata, data.frame(
+    pred       = p$fit * 100,
+    pred_lower = pmax(0,   (p$fit - 2 * p$se.fit) * 100),
+    pred_upper = pmin(100, (p$fit + 2 * p$se.fit) * 100)
+  ))
+}
+
+# First and second derivatives via Metropolis-Hastings posterior draws
+derivatives_mh <- function(mod, newdata, n = 2000, thin = 2,
+                            rw.scale = 0.4, h1 = 1e-3, h2 = 1e-3,
+                            startpoint = 2) {
+  linv <- mod$family$linkinv
+  set.seed(2929)
+  br   <- gam.mh(mod, thin = thin, ns = n, rw.scale = rw.scale)$bs
+  calc <- function(d, h) {
+    X0 <- predict(mod, type = "lpmatrix", newdata = d)
+    Xs <- predict(mod, type = "lpmatrix", newdata = mutate(d, Year = Year - h))
+    Xa <- predict(mod, type = "lpmatrix", newdata = mutate(d, Year = Year + h))
+    list(ff0 = linv(X0 %*% t(br)), ffs = linv(Xs %*% t(br)),
+         ffa = linv(Xa %*% t(br)))
+  }
+  d1 <- calc(newdata, h1); d2 <- calc(newdata, h2)
+  fd <- (d1$ffa - d1$ffs) / (2 * h1)
+  sd <- (d2$ffa - 2 * d2$ff0 + d2$ffs) / (h2^2)
+  q1 <- apply(fd, 1, quantile, probs = c(0.025, 0.5, 0.975))
+  q2 <- apply(sd, 1, quantile, probs = c(0.025, 0.5, 0.975))
+  newdata |>
+    mutate(
+      first_derivative  = q1[2, ], first_lower  = q1[1, ], first_upper  = q1[3, ],
+      second_derivative = q2[2, ], second_lower = q2[1, ], second_upper = q2[3, ],
+      sd_signif             = ifelse(second_lower <= 0 & second_upper >= 0, 0, 1),
+      derivative_breakpoint = ifelse(
+        sd_signif == 1 & lag(sd_signif, default = sd_signif[1]) == 0, 1, 0),
+      derivative_breakpoint = ifelse(row_number() < startpoint,
+                                     0, derivative_breakpoint),
+      first_derivative_sign_change =
+        (lag(first_upper < 0, default = first_upper[1] < 0) & first_lower > 0) |
+        (lag(first_lower > 0, default = first_lower[1] > 0) & first_upper < 0),
+      direction = case_when(
+        derivative_breakpoint == 1 & second_lower > 0 &
+          lag(second_lower, default = second_lower[1]) < 0 ~ "Acceleration",
+        derivative_breakpoint == 1 & second_upper < 0 &
+          lag(second_upper, default = second_upper[1]) > 0 ~ "Deceleration",
+        TRUE ~ NA_character_)
+    )
+}
+
+# Growth rate: Pouwels et al. (2020), as applied by Allel et al. (2026)
+growth_rate <- function(pred_df) {
+  pred_df |> arrange(Year) |>
+    mutate(growth_rate = 100 * (pred - lag(pred, default = NA)) /
+             lag(pred, default = NA))
+}
+
+fit_gam <- function(d) {
+  gam(cbind(AMR_Positive, Total_Isolates - AMR_Positive) ~
+        s(Year, m = 3, k = k_val, bs = "tp"),
+      data = d, family = binomial, select = TRUE,
+      method = "REML", weights = Total_Isolates)
+}
+
+# Three-panel figure: estimated resistance / growth rate / second derivative
+make_allel_figure <- function(pred_df, deriv_df, obs_df, title, subtitle) {
+  gr_df <- growth_rate(pred_df) |> filter(!is.na(growth_rate), Year > min(Year))
+  cp2   <- deriv_df |> filter(derivative_breakpoint == 1) |> pull(Year)
+  cp1   <- deriv_df |> filter(first_derivative_sign_change == TRUE) |> pull(Year)
+  col   <- "steelblue4"
+
+  pE <- ggplot(pred_df, aes(x = Year, y = pred)) +
+    geom_ribbon(aes(ymin = pred_lower, ymax = pred_upper), fill = col, alpha = 0.2) +
+    geom_line(colour = col, linewidth = 1.1) +
+    geom_point(data = obs_df,
+               aes(x = Year, y = Resistance * 100, size = Total_Isolates),
+               colour = "black", fill = col, shape = 21, alpha = 0.8) +
+    { if (length(cp2) > 0) geom_vline(xintercept = cp2, colour = "lightyellow3",
+                                       linetype = "dashed", linewidth = 0.8) } +
+    { if (length(cp1) > 0) geom_vline(xintercept = cp1, colour = "lightskyblue3",
+                                       linetype = "dashed", linewidth = 0.8) } +
+    scale_x_continuous(breaks = seq(2013, 2024, 1)) +
+    scale_y_continuous(limits = c(0, NA), labels = \(x) paste0(x, "%"),
+                       expand = expansion(mult = c(0, 0.08))) +
+    scale_size_continuous(range = c(1, 5), guide = "none") +
+    labs(x = NULL, y = "Estimated resistance (%)") +
+    theme_bw(base_size = 10) +
+    theme(panel.grid.minor = element_blank(),
+          axis.text.x = element_text(angle = 90, hjust = 1, size = 7))
+
+  pF <- ggplot(gr_df, aes(x = Year, y = growth_rate)) +
+    geom_hline(yintercept = 0, colour = "red", linewidth = 0.8) +
+    geom_line(colour = col, linewidth = 1.1) +
+    { if (length(cp2) > 0) geom_vline(xintercept = cp2, colour = "lightyellow3",
+                                       linetype = "dashed", linewidth = 0.8) } +
+    { if (length(cp1) > 0) geom_vline(xintercept = cp1, colour = "lightskyblue3",
+                                       linetype = "dashed", linewidth = 0.8) } +
+    scale_x_continuous(breaks = seq(2013, 2024, 1)) +
+    labs(x = NULL, y = "Growth rate (%)") +
+    theme_bw(base_size = 10) +
+    theme(panel.grid.minor = element_blank(),
+          axis.text.x = element_text(angle = 90, hjust = 1, size = 7))
+
+  pG <- ggplot(deriv_df, aes(x = Year, y = second_derivative)) +
+    geom_hline(yintercept = 0, colour = "black", linewidth = 0.5,
+               linetype = "dotted") +
+    geom_ribbon(aes(ymin = second_lower, ymax = second_upper),
+                fill = "lightyellow3", alpha = 0.35) +
+    geom_line(colour = "darkorange3", linewidth = 1.1) +
+    { if (length(cp2) > 0) geom_vline(xintercept = cp2, colour = "lightyellow3",
+                                       linetype = "dashed", linewidth = 0.8) } +
+    { if (length(cp1) > 0) geom_vline(xintercept = cp1, colour = "lightskyblue3",
+                                       linetype = "dashed", linewidth = 0.8) } +
+    scale_x_continuous(breaks = seq(2013, 2024, 1)) +
+    labs(x = "Year", y = "Second derivative") +
+    theme_bw(base_size = 10) +
+    theme(panel.grid.minor = element_blank(),
+          axis.text.x = element_text(angle = 90, hjust = 1, size = 7))
+
+  pE / pF / pG +
+    plot_annotation(
+      title = title, subtitle = subtitle,
+      caption = paste0("Yellow dashed = 2nd-derivative change-points. ",
+                       "Blue dashed = 1st-derivative change-points. ",
+                       "GAM: binomial, logit, REML, k=", k_val, "."),
+      theme = theme(plot.title    = element_text(face = "bold", size = 11),
+                    plot.subtitle = element_text(size = 8, colour = "grey30"),
+                    plot.caption  = element_text(size = 6.5, colour = "grey50"))
+    ) + plot_layout(heights = c(2.5, 1.5, 1.5))
+}
+```
+
+```{r}
+#| label: fig-2-overall-gam
+#| fig-cap: "Overall AMR Growth Rate Dynamics, Nigeria 2013-2024 (Pooled composite, four primary pathogens)"
+
+# Overall (pooled composite) GAM
+all_res_cols <- c("res_meropenem_i", "res_ceftriaxone_i", "res_ciprofloxacin_i",
+                  "res_amikacin_i",  "res_ceftazidime_i", "res_oxacillin_i",
+                  "res_trimethoprim_sulfa_i")
+all_res_cols <- all_res_cols[all_res_cols %in% names(nigeria)]
+
+overall_annual <- nigeria |>
+  rowwise() |>
+  mutate(n_tested = sum(!is.na(c_across(all_of(all_res_cols)))),
+         n_resist = sum(c_across(all_of(all_res_cols)) == 1, na.rm = TRUE)) |>
+  ungroup() |> filter(n_tested > 0) |>
+  group_by(Year = year) |>
+  summarise(AMR_Positive   = sum(n_resist), Total_Isolates = sum(n_tested),
+            Resistance     = AMR_Positive / Total_Isolates, .groups = "drop") |>
+  arrange(Year)
+
+mod_overall   <- fit_gam(overall_annual)
+nd_overall    <- data.frame(Year = seq(min(overall_annual$Year),
+                                       max(overall_annual$Year), 1),
+                             Total_Isolates = median(overall_annual$Total_Isolates))
+pred_overall  <- gam_predictions(mod_overall, nd_overall)
+deriv_overall <- derivatives_mh(mod_overall, nd_overall)
+
+fig2 <- make_allel_figure(pred_overall, deriv_overall, overall_annual,
+                          "Figure 2. Overall AMR Growth Rate Dynamics \u2014 Nigeria, 2013\u20132024",
+                          "Pooled composite, four primary pathogens")
+fig2
+ggsave("outputs/Fig2_GAM_Overall.tiff", fig2,
+       device = "tiff", width = 8, height = 11, dpi = 300)
+```
+
+The pooled composite indicator displays a decelerating growth rate from 2013 onwards, with a first-derivative change-point detected in 2022, indicating a statistically significant directional shift towards decreasing resistance across all four pathogens combined.
+
+```{r}
+#| label: fig-3to5-per-pathogen-gam
+#| fig-cap: "Per-pathogen AMR growth rate dynamics, Nigeria 2013-2024"
+
+# Per-pathogen GAMs
+cp_list  <- list()
+mod_list <- list()
+
+for (sp in four_pathogens) {
+  col  <- unname(primary_abx[sp])
+  d    <- build_annual(nigeria, sp, col)
+  if (is.null(d) || nrow(d) < 5) next
+  mod  <- tryCatch(fit_gam(d), error = \(e) NULL)
+  if (is.null(mod)) next
+  nd    <- data.frame(Year = seq(min(d$Year), max(d$Year), 1),
+                      Total_Isolates = median(d$Total_Isolates))
+  pred  <- gam_predictions(mod, nd)
+  deriv <- tryCatch(derivatives_mh(mod, nd), error = \(e) NULL)
+  if (is.null(deriv)) next
+  mod_list[[sp]] <- list(model = mod, pred = pred, deriv = deriv, obs = d)
+  cp_sp <- bind_rows(
+    deriv |> filter(derivative_breakpoint == 1) |>
+      transmute(Year, Pathogen = sp, CP_Type = "Second derivative",
+                Direction = direction),
+    deriv |> filter(first_derivative_sign_change == TRUE) |>
+      transmute(Year, Pathogen = sp, CP_Type = "First derivative",
+                Direction = if_else(first_derivative > 0, "FD: Increase", "FD: Decrease"))
+  )
+  if (nrow(cp_sp) > 0) cp_list[[sp]] <- cp_sp
+  fig_num <- which(four_pathogens == sp) + 2
+  abx_lbl <- c("Meropenem","Meropenem","Meropenem","Oxacillin")[which(four_pathogens == sp)]
+  fig_sp <- make_allel_figure(pred, deriv, d,
+                              paste0("Figure ", fig_num, ". ", pathogen_labels[sp],
+                                     " \u2014 AMR Growth Rate Dynamics, Nigeria 2013\u20132024"),
+                              paste0("Primary antibiotic: ", abx_lbl))
+  print(fig_sp)
+  ggsave(paste0("outputs/Fig", fig_num, "_GAM_", gsub(" ", "_", sp), ".tiff"), fig_sp,
+         device = "tiff", width = 8, height = 11, dpi = 300)
+}
+```
+
+```{r}
+#| label: table6-changepoints
+
+# Table 6: change-point summary (Year x Pathogen, mirrors Allel et al. Table 2)
+table6 <- bind_rows(cp_list) |>
+  arrange(Pathogen, Year) |>
+  mutate(Entry = paste0(CP_Type, " (", Direction, ")")) |>
+  pivot_wider(id_cols = Year, names_from = Pathogen, values_from = Entry,
+              values_fn = \(x) paste(x, collapse = "; "), values_fill = "-") |>
+  arrange(Year)
+table6 |> as.data.frame()
+
+table6_ft <- table6 |> flextable() |> autofit()
+save_as_docx(
+  "Table 6. GAM change-point summary by pathogen and year" = table6_ft,
+  path = "outputs/SO2_Table6.docx"
+)
+saveRDS(mod_list, "data/SO2_gam_models.rds")
+```
+
+------------------------------------------------------------------------
+
+### Objective 3: Interrupted Time Series Analysis of the Impact of NAP-AMR 1.0
+
+A phase-out gap interrupted time series (ITS) design is applied, following the framework of Bernal et al. (2017), with a pre-period (2013–2014), implementation gap (2015–2017, coinciding with Nigeria's ATLAS surveillance absence and the NAP-AMR 1.0 launch year), and post-period (2018–2024). Model b (slope change only) is specified a priori, fitted via quasi-binomial GLM with logit link.
+
+```{r}
+#| label: its-setup-functions
+
+add_its_vars <- function(df) {
+  df |> mutate(
+    T     = Year - 2012L,             # time elapsed from baseline (2013 = 1)
+    X     = as.integer(Year >= 2018L), # post-gap indicator
+    TX    = T * X,                    # slope change term
+    Y     = total_res / total_tests,
+    COVID = as.integer(Year >= 2020L)
+  )
+}
+
+fit_its <- function(df, label = "") {
+  mod_b     <- glm(cbind(total_res, total_tests - total_res) ~ T + TX,
+                   family = quasibinomial(link = "logit"), data = df)
+  mod_covid <- glm(cbind(total_res, total_tests - total_res) ~ T + TX + COVID,
+                   family = quasibinomial(link = "logit"), data = df)
+  lm_unwt <- lm(Y ~ T + TX, data = df)
+  lm_wt   <- lm(Y ~ T + TX, weights = total_tests, data = df)
+  cf_data <- df |> mutate(TX = 0, COVID = 0)
+  df$fitted         <- predict(mod_b, type = "response") * 100
+  df$counterfactual <- predict(mod_b, newdata = cf_data, type = "response") * 100
+  list(label = label, mod_b = mod_b, mod_covid = mod_covid,
+       dw = dwtest(lm_unwt, alternative = "two.sided"),
+       bg = bgtest(lm_wt, order = 1), data = df)
+}
+
+or_table <- function(mod, label) {
+  tidy(mod, conf.int = TRUE, exponentiate = TRUE) |>
+    mutate(Pathogen = label, across(where(is.double), \(x) round(x, 4))) |>
+    select(Pathogen, term, estimate, std.error, statistic, p.value,
+           conf.low, conf.high)
+}
+
+its_base <- ng_atlas |>
+  filter(Species %in% four_pathogens) |>
+  mutate(across(all_of(i_cols), as.character)) |>
+  rowwise() |>
+  mutate(
+    n_tested    = sum(c_across(all_of(i_cols)) %in%
+                        c("Susceptible", "Intermediate", "Resistant")),
+    n_resistant = sum(c_across(all_of(i_cols)) == "Resistant", na.rm = TRUE)
+  ) |>
+  ungroup() |>
+  filter(n_tested > 0) |>
+  select(Year, Species, n_tested, n_resistant)
+
+its_overall <- add_its_vars(
+  its_base |>
+    group_by(Year) |>
+    summarise(n_isolates  = n(), total_tests = sum(n_tested),
+              total_res   = sum(n_resistant),
+              pct_R       = total_res / total_tests * 100, .groups = "drop") |>
+    mutate(Species = "All four pathogens")
+)
+
+its_by_sp <- add_its_vars(
+  its_base |>
+    group_by(Year, Species) |>
+    summarise(n_isolates  = n(), total_tests = sum(n_tested),
+              total_res   = sum(n_resistant),
+              pct_R       = total_res / total_tests * 100, .groups = "drop")
+)
+
+res_overall  <- fit_its(its_overall, "Overall (all 4 pathogens)")
+pathogen_res <- four_pathogens |>
+  setNames(four_pathogens) |>
+  lapply(\(sp) fit_its(filter(its_by_sp, Species == sp), sp))
+```
+
+```{r}
+#| label: table7-its-results
+
+# Table 7: combined OR table (overall + four pathogens)
+table7 <- bind_rows(
+  or_table(res_overall$mod_b, "Overall"),
+  map_dfr(four_pathogens, \(sp) or_table(pathogen_res[[sp]]$mod_b, sp))
+)
+table7 |> as.data.frame()
+
+table7_ft <- table7 |> flextable() |> autofit()
+save_as_docx(
+  "Table 7. ITS results: odds ratios for resistance slope change (Model b)" = table7_ft,
+  path = "outputs/SO3_Table7.docx"
+)
+```
+
+The overall (pooled) ITS analysis identified a statistically significant pre-period declining trend, followed by a statistically significant positive slope change from 2018 onwards. At the pathogen level, this pattern was statistically significant only for *E. coli*. No residual autocorrelation was detected across any of the five ITS models (Durbin-Watson p > 0.05; Breusch-Godfrey p > 0.05).
+
+```{r}
+#| label: fig-6-its-overall
+#| fig-cap: "Phase-Out Gap ITS: Overall, Nigeria 2013-2024"
+
+# Figures 6 and 7: overall and by-pathogen ITS plots
+its_plot <- function(data, title_text) {
+  ggplot(data, aes(x = Year)) +
+    annotate("rect", xmin = 2014.5, xmax = 2018,
+             ymin = -Inf, ymax = Inf, fill = "sandybrown", alpha = 0.25) +
+    geom_vline(xintercept = 2018, linetype = "dashed",
+               colour = "mediumaquamarine", linewidth = 0.8) +
+    geom_line(aes(y = counterfactual), linetype = "dashed",
+              colour = "grey40", linewidth = 0.9) +
+    geom_line(data = filter(data, X == 0), aes(y = fitted),
+              colour = "steelblue", linewidth = 1.1) +
+    geom_line(data = filter(data, X == 1), aes(y = fitted),
+              colour = "steelblue", linewidth = 1.1) +
+    geom_point(aes(y = Y * 100, size = n_isolates), colour = "steelblue") +
+    scale_x_continuous(breaks = c(2013, 2014, 2018:2024), limits = c(2012.5, 2025.5)) +
+    scale_size_continuous(name = "Isolates (n)", range = c(2, 6)) +
+    labs(title = title_text, x = "Year", y = "% Drug-Tests Resistant",
+         caption = "Orange = NAP-AMR 1.0 window (2015-2017). Grey dashed = counterfactual.") +
+    theme_bw(base_size = 11) + theme(panel.grid.minor = element_blank())
+}
+
+fig6 <- its_plot(res_overall$data,
+                 "Figure 6. Phase-Out Gap ITS: Overall \u2014 Nigeria, 2013\u20132024")
+fig6
+ggsave("outputs/Fig6_ITS_Overall.tiff", fig6, device = "tiff",
+       width = 9, height = 6, dpi = 300)
+```
+
+```{r}
+#| label: fig-7-its-by-pathogen
+#| fig-cap: "Phase-Out Gap ITS by Pathogen"
+
+fig7 <- its_plot(
+  bind_rows(lapply(four_pathogens,
+                   \(sp) pathogen_res[[sp]]$data |> mutate(Species = sp))),
+  "Figure 7. Phase-Out Gap ITS by Pathogen") +
+  facet_wrap(~ Species, scales = "free_y", ncol = 2)
+fig7
+ggsave("outputs/Fig7_ITS_ByPathogen.tiff", fig7, device = "tiff",
+       width = 12, height = 9, dpi = 300)
+
+writeLines(capture.output(sessionInfo()), "outputs/session_info.txt")
+```
+
+------------------------------------------------------------------------
+
+## Key Findings
+
+It is evident from the descriptive analysis that the 31–60 year age group accounted for the largest proportion of isolates across all four pathogens (39.8% overall). Primary-agent resistance prevalence at baseline varied markedly across pathogens, with *S. aureus* recording the highest resistance prevalence (oxacillin; 43.0%) and *E. coli* the lowest (meropenem; 2.6%).
+
+The classification of all 3,087 isolates revealed a high burden of complex resistance phenotypes. *K. pneumoniae* recorded the highest combined MDR/XDR prevalence of any pathogen (40.5% MDR, 42.9% XDR; combined burden 83.4%), including four pan-drug resistant (PDR) isolates. *P. aeruginosa* exhibited the most pronounced XDR and PDR burden, with more than one in three isolates (36.6%) classified as either XDR (20.6%) or PDR (16.0%).
+
+A statistically significant increase in the annual odds of MDR+ was identified for *S. aureus* (OR = 1.177, p < 0.001), *K. pneumoniae* (OR = 1.099, p = 0.0005), and *E. coli* (OR = 1.063, p = 0.0163). No statistically significant temporal trend was identified for *P. aeruginosa* (OR = 1.031, p = 0.301).
+
+The GAM-based change-point analysis provided evidence of temporally heterogeneous trajectories rather than a uniform escalation. A statistically significant first-derivative change-point was detected in 2022 for both the pooled composite indicator and *E. coli*, indicating a directional shift towards decreasing resistance. No statistically significant change-points were detected for *S. aureus*.
+
+The overall ITS analysis revealed a statistically significant pre-period declining trend (β1: OR = 0.745; p = 0.041), followed by a statistically significant positive slope change from 2018 onwards (β3: OR = 1.335; p = 0.027). At the pathogen level, this pattern was statistically significant only for *E. coli* (β3: OR = 1.324; p = 0.001).
+
+## Conclusion
+
+This study provides the first longitudinal, standardised characterisation of AMR trends and MDR emergence among priority pathogens in Nigerian clinical isolates between 2013 and 2024. *K. pneumoniae* and *P. aeruginosa* carry the highest burden of complex resistance phenotypes, with three of four pathogens demonstrating statistically significant year-on-year escalation in MDR+ prevalence. The GAM-based change-point analysis identified a potential deceleration in pooled resistance growth from 2022 onwards, although this finding warrants cautious interpretation given the limited degrees of freedom inherent in nine annual data points. The ITS analysis does not provide evidence of a sustained reduction in resistance trajectories following NAP-AMR 1.0 implementation, a finding that should inform - rather than discourage - the evidentiary foundation for NAP-AMR 2.0. Taken together, these findings underscore the urgency of sustained, gap-free national AMR surveillance and pathogen-specific antimicrobial stewardship as Nigeria advances into its second National Action Plan cycle.
+
+## Recommendations
+
+-   The Nigeria Centre for Disease Control (NCDC) should prioritise uninterrupted, year-on-year sentinel surveillance reporting to eliminate the data gaps that constrained robust evaluation of NAP-AMR 1.0.
+-   Target antimicrobial stewardship towards carbapenem-resistant *K. pneumoniae* given that the XDR phenotypes now constitute the dominant resistance category for this pathogen, including four pan-drug resistant isolates, stewardship frameworks should prioritise the preservation of last-resort antimicrobial agents.
+-   There is a need to review empirical prescribing protocols for *P. aeruginosa* infections as the analysis revealed high combined XDR/PDR burden already evident at the outset of the observation perio. Clinicians should be guided by locally calibrated resistance data rather than standardised empirical regimens.
+-   The NCDC and Federal Ministry of Health of Nigeria should integrate quasi-experimental evaluation into future policy cycles, embedding interrupted time series or comparable designs into the monitoring framework for NAP-AMR 2.0 from the outset, ensuring policy impact can be rigorously assessed.
+
+## Acknowledgements
+This publication is based on research using data from Pfizer, obtained through https://amr.vivli.org. The authors also wish to thank Vivli for facilitating access to the ATLAS Antibiotics dataset through the AMR Register.
